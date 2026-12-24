@@ -15,6 +15,12 @@ class Rezandroid_Bookmark_API {
             'args' => array('post_id' => array('required' => true))
         ));
 
+        register_rest_route('rezandroid/v1', '/bookmark/maktabah', array(
+            'methods' => 'POST',
+            'callback' => array('Rezandroid_Maktabah_Bookmark', 'set'),
+            'permission_callback' => function() { return is_user_logged_in(); }
+        ));
+
         register_rest_route('rezandroid/v1', '/bookmarks', array(
             'methods'  => 'GET',
             'callback' => array($this, 'get_bookmarks'),
@@ -24,6 +30,12 @@ class Rezandroid_Bookmark_API {
 
     public function toggle_bookmark($request) {
         $user_id = get_current_user_id();
+        return Rezandroid_Bookmark_Store::with_lock($user_id, function() use ($request, $user_id) {
+            return $this->toggle_locked($request, $user_id);
+        });
+    }
+
+    private function toggle_locked($request, $user_id) {
         $post_id_or_key = sanitize_text_field($request->get_param('post_id'));
         
         $target_site = esc_url_raw($request->get_param('site')); 
@@ -32,10 +44,11 @@ class Rezandroid_Bookmark_API {
         // PARAMETER BARU: Deteksi apakah ini entri kustom (seperti IQRO)
         $type = sanitize_text_field($request->get_param('type')); 
 
-        global $wpdb;
-        $meta_val = $wpdb->get_var($wpdb->prepare("SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = 'rezandroid_bookmarks'", $user_id));
-        $bookmarks = $meta_val ? maybe_unserialize($meta_val) : array();
-        if (!is_array($bookmarks)) $bookmarks = array();
+        if ($type === Rezandroid_Maktabah_Bookmark::TYPE) {
+            return new WP_Error('invalid', 'Gunakan endpoint bookmark Maktabah.', array('status' => 400));
+        }
+        $bookmarks = Rezandroid_Bookmark_Store::read($user_id);
+        if (is_wp_error($bookmarks)) return $bookmarks;
 
         // =============================================================
         // LOGIKA BARU: Penanganan Entri Kustom (Bypass Cek Post WP)
@@ -66,20 +79,26 @@ class Rezandroid_Bookmark_API {
                 $action = 'added';
             }
 
-            update_user_meta($user_id, 'rezandroid_bookmarks', $bookmarks);
+            $result = Rezandroid_Bookmark_Store::write($user_id, $bookmarks);
+            if (is_wp_error($result)) return $result;
             return rest_ensure_response(array('success' => true, 'action' => $action));
         }
 
         // =============================================================
-        // LOGIKA LAMA: WordPress Post (Tidak diubah sama sekali)
+        // WordPress Post: pertahankan format dan toggle lama.
         // =============================================================
         // 1. Hapus via Hash Key
-        if (!is_numeric($post_id_or_key) && isset($bookmarks[$post_id_or_key])) {
+        if (preg_match('/^[a-f0-9]{32}$/D', $post_id_or_key) && isset($bookmarks[$post_id_or_key])) {
             unset($bookmarks[$post_id_or_key]);
-            update_user_meta($user_id, 'rezandroid_bookmarks', $bookmarks);
+            $result = Rezandroid_Bookmark_Store::write($user_id, $bookmarks);
+            if (is_wp_error($result)) return $result;
             return rest_ensure_response(array('success' => true, 'action' => 'removed'));
         }
 
+        // A repeated dashboard removal must not turn a hash into a post ID.
+        if (preg_match('/^[a-f0-9]{32}$/D', $post_id_or_key)) {
+            return rest_ensure_response(array('success' => true, 'action' => 'removed'));
+        }
         // 2. Tambah via ID
         $post_id = intval($post_id_or_key);
         $bookmark_key = md5($target_site . '_' . $post_id);
@@ -115,28 +134,39 @@ class Rezandroid_Bookmark_API {
             $action = 'added';
         }
 
-        update_user_meta($user_id, 'rezandroid_bookmarks', $bookmarks);
+        $result = Rezandroid_Bookmark_Store::write($user_id, $bookmarks);
+        if (is_wp_error($result)) return $result;
         return rest_ensure_response(array('success' => true, 'action' => $action));
     }
 
     public function get_bookmarks($request) {
         $user_id = get_current_user_id();
-        global $wpdb;
-        $meta_val = $wpdb->get_var($wpdb->prepare("SELECT meta_value FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = 'rezandroid_bookmarks'", $user_id));
-        $bookmarks = $meta_val ? maybe_unserialize($meta_val) : array();
+        $bookmarks = Rezandroid_Bookmark_Store::read($user_id);
+        if (is_wp_error($bookmarks)) return $bookmarks;
 
-        if (!is_array($bookmarks)) return rest_ensure_response(array('success' => true, 'data' => array()));
-
+        // REZANDROID 5.0.0 does not know this type. Opt in explicitly.
+        $include_maktabah = $request->get_param('include_maktabah') === '1';
         $bookmarked_posts = array();
         foreach (array_reverse($bookmarks) as $data) {
-            if (is_numeric($data)) continue; 
-            $bookmarked_posts[] = array(
+            if (!is_array($data)) continue;
+            $type = $data['type'] ?? 'wp_post';
+            if ($type === Rezandroid_Maktabah_Bookmark::TYPE && !$include_maktabah) continue;
+
+            $entry = array(
                 'id' => $data['id'], 'key' => $data['key'], 'title' => $data['title'],
                 'date' => $data['display_date'] ?? $data['date'], 'link' => $data['link'],
                 'site' => $data['site'], 'category' => $data['category'] ?? 'Umum',
-                'type' => $data['type'] ?? 'wp_post' // Sisipkan type ke output
+                'type' => $type
             );
+            if ($type === Rezandroid_Maktabah_Bookmark::TYPE) {
+                foreach (array('book_id', 'record_id', 'slug', 'page', 'no', 'book_title', 'web_url') as $field) {
+                    $entry[$field] = $data[$field] ?? null;
+                }
+            }
+            $bookmarked_posts[] = $entry;
         }
-        return rest_ensure_response(array('success' => true, 'data' => $bookmarked_posts));
+        $response = rest_ensure_response(array('success' => true, 'data' => $bookmarked_posts));
+        $response->header('Cache-Control', 'private, no-store');
+        return $response;
     }
 }

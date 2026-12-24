@@ -18,7 +18,10 @@ class Rezandroid_Bookmark_Shortcode {
 
         $user_id = get_current_user_id();
         // Mengambil data bookmarks dari user meta rezaerva_utama
-        $bookmarks = get_user_meta($user_id, 'rezandroid_bookmarks', true);
+        $bookmarks = Rezandroid_Bookmark_Store::read($user_id);
+        if (is_wp_error($bookmarks)) {
+            return '<p>' . esc_html($bookmarks->get_error_message()) . '</p>';
+        }
         
         // Memastikan data adalah array dan memfilter data format lama (numeric) 
         // agar hanya memproses format array baru yang berisi konteks situs
@@ -30,7 +33,7 @@ class Rezandroid_Bookmark_Shortcode {
         if (empty($valid_bookmarks)) {
             return '<div style="padding: 20px; text-align: center; background: #f9f9f9; border-radius: 8px; border: 1px dashed #ccc;">
                         <h3 style="margin-top:0; color:#555;">Daftar Bacaan Kosong</h3>
-                        <p style="color:#777;">Anda belum menandai artikel apa pun. Jelajahi web dan klik tombol "Simpan ke Daftar Bacaan".</p>
+                        <p style="color:#777;">Anda belum menandai bacaan apa pun. Jelajahi web dan klik tombol "Simpan ke Daftar Bacaan".</p>
                     </div>';
         }
 
@@ -42,7 +45,7 @@ class Rezandroid_Bookmark_Shortcode {
         
         // Bagian Header/Statistik
         $html .= '<div style="margin-bottom: 20px; padding: 15px; background: #e3f2fd; border-radius: 8px; border-left: 5px solid #2196f3;">';
-        $html .= '<strong>Statistik Anda:</strong> Terdapat <strong>' . count($valid_bookmarks) . '</strong> artikel dalam daftar bacaan Anda.';
+        $html .= '<strong>Statistik Anda:</strong> Terdapat <strong>' . count($valid_bookmarks) . '</strong> bacaan dalam daftar bacaan Anda.';
         $html .= '</div>';
 
         // Bagian List Artikel
@@ -65,10 +68,11 @@ class Rezandroid_Bookmark_Shortcode {
             
             // Info Artikel
             $html .= '<div style="flex-grow: 1; padding-right: 15px;">';
-            $html .= '<span style="font-size: 10px; background: #2196f3; padding: 2px 8px; border-radius: 10px; color: #fff; text-transform: uppercase; font-weight: bold; margin-right: 5px;">' . $site_label . '</span>';
+            $html .= '<span style="font-size: 10px; background: #2196f3; padding: 2px 8px; border-radius: 10px; color: #fff; text-transform: uppercase; font-weight: bold; margin-right: 5px;">' . esc_html($site_label) . '</span>';
             $html .= '<span style="font-size: 10px; background: #eee; padding: 2px 8px; border-radius: 10px; color: #555; text-transform: uppercase;">' . $cat_name . '</span>';
             $html .= '<h4 style="margin: 8px 0 3px 0; font-size: 16px;"><a href="' . $permalink . '" target="_blank" style="text-decoration: none; color: #333; font-weight: bold;">' . $title . '</a></h4>';
-            $html .= '<small style="color: #888;">Terbit: ' . $display_date . '</small>';
+            $date_label = ($data['type'] ?? 'wp_post') === 'wp_post' ? 'Terbit: ' : 'Disimpan: ';
+            $html .= '<small style="color: #888;">' . $date_label . $display_date . '</small>';
             $html .= '</div>';
 
             // Tombol Hapus (Mengirimkan Key MD5 sebagai ID untuk dihapus dari array)

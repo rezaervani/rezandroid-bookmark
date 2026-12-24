@@ -116,4 +116,38 @@ Dikembangkan untuk kebutuhan internal pembelajaran dan literasi.
 
 * **Author:** Reza Ervani
 * **Website:** [rezaervani.com](https://rezaervani.com)
-* **Versi:** 1.4.0
+* **Versi:** 1.5.0
+
+## R9.2-B — Bookmark halaman Maktabah (1.5.0)
+
+Penyimpanan tetap pada user meta pusat `rezandroid_bookmarks`. Tidak ada skema
+database baru, perubahan SSO, atau pemindahan bookmark lama.
+
+- `POST /wp-json/rezandroid/v1/bookmark/maktabah` — JWT WordPress yang sama.
+  JSON: `{"book_id":42,"record_id":95,"saved":true}`. Untuk hapus gunakan
+  `saved:false`. Server menentukan pengguna dari sesi autentikasi; tidak
+  menerima user ID, URL, judul, atau slug yang dikirim klien.
+- Hasil: `{"success":true,"saved":true,"changed":true,"key":"…"}`.
+  Ulangi penyimpanan/penghapusan tanpa membalik status atau membuat duplikat.
+  Hapus tetap bisa dilakukan jika kitab tidak lagi tersedia.
+- `GET /wp-json/rezandroid/v1/bookmarks?include_maktabah=1` menyertakan
+  tipe `maktabah_page`, dengan `book_id`, `record_id`, `slug`, `page`
+  (ordinal mobile saat disimpan), `no` (nomor web), `book_title`, dan
+  `web_url` (nullable). GET tanpa parameter mempertahankan format
+  artikel/IQRO versi 5.0.0.
+- `GET https://rezaervani.com/api/mobile/v1/kitab/id/{book_id}/record/{record_id}`
+  memvalidasi whitelist dan mengembalikan ordinal terkini. Gunakan resolver
+  tersebut setiap kali membuka kembali bookmark di aplikasi; jangan
+  gunakan ordinal snapshot jika resolver gagal.
+- `web_url` adalah tautan halaman web saat penyimpanan, berdasarkan `no`
+  (bukan ordinal). Jika beberapa record memiliki `no` sama, halaman web
+  menampilkan kelompok record tersebut. Jika `no` tak dapat dirutekan,
+  `web_url` null dan tautan umum mengarah ke Maktabah, bukan halaman tebakan.
+
+Semua perubahan daftar oleh plugin ini menggunakan lock per pengguna di
+MariaDB/MySQL untuk mencegah penulisan saling menimpa. Kegagalan penyimpanan
+dikembalikan sebagai kesalahan HTTP, bukan sukses palsu. Daftar bacaan dan
+admin tetap dapat menghapus entri melalui hash yang sama.
+
+**Urutan deploy:** Mobile API resolver lebih dulu, lalu plugin ini, lalu
+REZANDROID Android. Uji di staging/pengguna uji sebelum rilis produksi.
